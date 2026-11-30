@@ -3,21 +3,40 @@ import { computed, ref } from 'vue'
 import type { Todo } from '../services/todoService'
 import { useTodoStore } from '../stores/todoStore';
 import { vFocus } from '../directives/focus'
-import {Pencil, Trash, CirclePlus, Circle, CircleCheckBig, Clock10, Check, X} from '@lucide/vue'
+import {Pencil, Trash, CirclePlus, Circle, CircleCheckBig, Clock10, Check, X, GripVertical} from '@lucide/vue'
+import { VueDraggable } from 'vue-draggable-plus'
+import TodoActions from './TodoActions.vue'
+import type { ActionItem } from '../types/actions'
+
+import { useTodoEdit } from '../composables/useTodoEdit'
+import { useTodoActions } from '../composables/useTodoActions'
+
+const isAddingSubtask = ref(false)
+const subtaskText = ref('')
+const todoRef = ref<HTMLElement | null>(null)
 
 // Компонент принимает одну задачу
 const props = defineProps<{ todo: Todo }>()
-
+const emit = defineEmits<{
+  (e: 'toggle', id: number): void
+  (e: 'remove', id: number): void
+}>()
 const todoStore = useTodoStore()
 
-const subtasks = computed(() => {
-  return todoStore.subtasksByParentId(props.todo.id)
+const { isEditing, editText, startEdit, saveEdit, cancelEdit } = useTodoEdit(props.todo)
+// 3. Действия (используют коллбэки для связи с редактированием)
+const { currentActions } = useTodoActions(isEditing, isAddingSubtask, {
+  onEdit: startEdit,
+  onSave: saveEdit,
+  onCancel: cancelEdit,
+  onRemove: () => emit('remove', props.todo.id)
 })
 
-const isAddingSubtask = ref(false)
-const isEditing = ref(false)
-const editText = ref('')
-const subtaskText = ref('')
+const subtasks = computed(() => {
+  const list = todoStore.subtasksByParentId(props.todo.id)
+  return [...list].sort((a, b) => a.order - b.order)
+})
+
 
 function saveSubtask() {
   if (subtaskText.value.trim() === '') {
@@ -37,31 +56,13 @@ function saveSubtask() {
   isAddingSubtask.value = false
 }
 
-function startEdit()
-{
-  isEditing.value = true
-  editText.value = props.todo.text
+function handleReorder(newList: Todo[]) {
+  // Собираем только ID в новом порядке
+  const orderedIds = newList.map(subtask => subtask.id)
+  
+  // Отправляем в Pinia один раз
+  todoStore.reorderTasks(orderedIds)
 }
-
-function saveEdit()
-{
-  if(editText.value === '') return
-
-  todoStore.updateTodo(props.todo.id, editText.value)
-  isEditing.value = false
-}
-
-function cancelEdit()
-{
-  isEditing.value = false
-  editText.value = ''
-}
-
-// И сообщает родителю, что с ней хотят сделать
-const emit = defineEmits<{
-  (e: 'toggle', id: number): void
-  (e: 'remove', id: number): void
-}>()
 
 function formatDuration(durationStr: string) {
   if (!durationStr || durationStr === '00:00') return ''
@@ -77,11 +78,12 @@ function formatDuration(durationStr: string) {
   
   return parts.join(' ')
 }
+
 </script>
 
 <template>
     <li class="todo-wrapper">
-      <div class="todo-item" :class="{ 'completed': todo.done }">
+      <div class="todo-item" :class="{ 'completed': todo.done }" ref="todoRef">
         <label class="checkbox-wrapper">
           <input 
               type="checkbox" 
@@ -95,13 +97,13 @@ function formatDuration(durationStr: string) {
         </label>
 
         <span class="todo-text">
-          <input
+          <textarea
             v-if="isEditing"
             v-model="editText"
             v-focus
-            @keyup.enter="saveEdit"
+            @keyup.enter.exact.prevent="saveEdit"
             @keyup.esc="cancelEdit"
-            class="edit-input"
+            class="task-input"
           />
           <template v-else>{{ todo.text }}</template>
         </span>
@@ -110,52 +112,39 @@ function formatDuration(durationStr: string) {
             <Clock10 :strokeWidth="1.2"/> 
             <span>{{ formatDuration(todo.duration) }}</span>
         </span>
-        <button
-          v-if="!isEditing"
-          class="edit-icon-btn"
-          title="Редактировать"
-          @click="startEdit"
-        >
-          <Pencil />
-        </button>
-        <template v-else>
-          <button
-            class="save-icon-btn"
-            title="Сохранить"
-            @click="saveEdit"
-          >
-            <Check />
-          </button>
-          <button
-            class="cancel-icon-btn"
-            title="Отмена"
-            @click="cancelEdit"
-          >
-            <X />
-          </button>
-        </template>
-        <button v-if="!isAddingSubtask" @click="isAddingSubtask = true" class="add-sub-icon-btn" title="Добавить подзадачу">
-          <CirclePlus />
-        </button>
-        <button class="delete-icon-btn" @click="emit('remove', todo.id)">
-          <Trash />
-        </button>
-        
+        <TodoActions 
+          :actions="currentActions" 
+          :is-editing="isEditing" 
+          :todo-ref="todoRef"
+          @cancel-edit="cancelEdit"/>
+          <span class="drag-handle desktop-only" title="Перетащить" style="display: inline-flex;">
+            <GripVertical/>
+          </span>
       </div>
 
       <div v-if="isAddingSubtask" class="subtask-form">
-        <input 
+        <textarea 
           v-model="subtaskText" 
           v-focus
-          @keyup.enter="saveSubtask"
+          @keyup.enter.exact.prevent="saveSubtask"
+          @keyup.esc="isAddingSubtask = false; subtaskText = ''"
           placeholder="Что нужно сделать внутри этой задачи?" 
-          class="subtask-input"
+          class="task-input"
         />
-        <button @click="saveSubtask" class="save-icon-btn">OK</button>
-        <button @click="isAddingSubtask = false; subtaskText = ''" class="cancel-icon-btn">Отмена</button>
+        
+        <button @click="saveSubtask" class="save-icon-btn"><Check /></button>
+        <button @click="isAddingSubtask = false; subtaskText = ''" class="cancel-icon-btn"><X /></button>
       </div>
 
-      <ul v-if="subtasks.length > 0" class="subtasks-list">
+      <VueDraggable
+      handle=".drag-handle"
+      v-if="subtasks.length > 0"
+      v-model="subtasks"
+      @update:modelValue="handleReorder"
+      class="subtasks-list"
+      :animation="200"
+      >
+      <!-- <ul v-if="subtasks.length > 0" class="subtasks-list"> -->
         <TodoItem 
           v-for="sub in subtasks" 
           :key="sub.id" 
@@ -163,8 +152,8 @@ function formatDuration(durationStr: string) {
           @toggle="emit('toggle', $event)"
           @remove="emit('remove', $event)"
         />
-      </ul>
-
+      <!-- //</ul> -->
+      </VueDraggable>
     </li>
 </template>
 
@@ -185,11 +174,9 @@ function formatDuration(durationStr: string) {
   font-size: var(--font-size-sm);
   color: var(--color-primary);
   transition: background-color 0.2s, color 0.2s;
-}
 
-[class$="-btn"]:hover,
-[class*="-btn "]:hover {
-  color: var(--color-secondary);
+  &:hover{ color: var(--color-secondary); }
+
 }
 
 /* ===== Чекбокс ===== */
@@ -249,19 +236,19 @@ function formatDuration(durationStr: string) {
 .todo-item.completed [class$="-btn"],
 .todo-item.completed [class*="-btn "] {
   color: var(--btn-color);
-}
 
-.todo-item.completed [class$="-btn"]:hover,
-.todo-item.completed [class*="-btn "]:hover {
-  color: var(--btn-color-hover);
-  background: transparent;
-  opacity: 0.8;
+  &:hover {
+    color: var(--btn-color-hover);
+    background: transparent;
+    opacity: 0.8;
+  }
+
 }
 
 /* ===== Длительность ===== */
 .todo-duration {
   font-size: var(--font-size-sm);
-  padding: 2px var(--spacing-xs);
+  padding: var(--spacing-xs);
   display:inline-flex;
   white-space: nowrap;
   align-items: center;
@@ -272,27 +259,35 @@ function formatDuration(durationStr: string) {
   margin-left: var(--spacing-md);
   margin-top: var(--spacing-xs);
   padding-left: var(--spacing-sm);
-  border-left: 2px solid var(--color-border);
+  border-left: var(--border-sm) solid var(--color-border);
 }
 
 .subtask-form {
   display: flex;
   gap: var(--spacing-sm);
-  margin-left: 30px;
-  margin-top: var(--spacing-sm);
-  margin-bottom: var(--spacing-sm);
-  padding: var(--spacing-sm);
+  margin-left: var(--spacing-md);
+  margin-top: var(--spacing-xs);
+  margin-bottom: var(--spacing-xs);
+  padding: var(--spacing-xs);
   background: var(--color-bg-main);
-  border: 1px dashed var(--color-border);
-  border-radius: var(--radius-md);
+  border: var(--border-xs) dashed var(--color-border);
+  border-radius: var(--radius-sm);
 }
 
-.subtask-input {
-  flex-grow: 1;
-  border: none;
-  outline: none;
-  font-size: var(--font-size-md);
-  background: var(--color-bg-main);
+.task-input {
+  
+  @apply --input-base(var(--spacing-sm));
+
+  width: 100%;
+  min-width: 0;
+  resize: none; /* Убираем уголок для ручного изменения размера */
+  overflow: hidden; /* Скрываем скроллбар, пока не нужно */
+  
+  /* 👇 Магия авто-высоты */
+  field-sizing: content; /* Новое CSS-свойство (Chrome 123+) */
+  max-height: 200px; /* Максимальная высота, чтобы не съело весь экран */
+  overflow-y: auto; /* Если текст больше 200px, появляется скролл */
+
 }
 
 </style>

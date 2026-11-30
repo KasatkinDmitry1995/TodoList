@@ -3,8 +3,10 @@ export interface Todo {
   id: number;
   text: string;
   done: boolean;
-  dateToComplete: string;
+  date?: string;
   duration: string;  
+  parentId: number | null;
+  order:number;
 }
 
 // Описываем, что должен уметь наш сервис (чтобы и localStorage, и сервер подчинялись правилам)

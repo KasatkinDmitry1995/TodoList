@@ -63,17 +63,17 @@ const minuteOptions = Array.from({ length: 12 }, (_, i) => i * 5)
 .time-picker {
   display: flex;
   align-items: center;
-  gap: 4px;
-  background: var(--color-bg-secondary, #f9f9f9);
-  border: 1px solid var(--color-border, #ccc);
+  gap: var(--spacing-sm);
+  background: var(--color-bg-secondary);
+  border: var(--border-xs) solid var(--color-border);
   border-radius: var(--radius-md);
-  padding: 4px 8px;
+  padding: var(--spacing-sm);
 }
 
 .time-select {
   border: none;
   background: transparent;
-  font-size: 14px;
+  font-size: var(--font-size-sm);
   cursor: pointer;
   outline: none;
   appearance: none; 
